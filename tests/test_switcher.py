@@ -46,22 +46,24 @@ def obs(t, remaining):
 
 
 def run(rate_ours, rate_other):
+    """A 100 s game, a step a second; the score grows at the rate of whoever played last."""
     ours, other = _Ours(), _Other()
     sw = Switcher(ours, other)
-    who = []
-    for i in range(1, 101):                     # a 100 s game, a step a second
+    who, score = [], 0.0
+    for i in range(1, 101):
         t = float(i)
-        if t < 15:
-            ours.planner.scores.append((t, rate_ours * t))
-        elif t < 30:
-            ours.planner.scores.append((t, rate_ours * 15 + rate_other * (t - 15)))
-        who.append(sw.step(obs(t, 100 - t), []).meta["who"])
+        ours.planner.scores.append((t, score))
+        w = sw.step(obs(t, 100 - t), []).meta["who"]
+        who.append(w)
+        score += rate_ours if w == "ours" else rate_other
     return who, ours, other
 
 
 def test_keeps_ours_when_it_earns_more():
     who, ours, other = run(10, 2)
-    assert who[:14] == ["ours"] * 14 and set(who[15:29]) == {"other"} and set(who[31:]) == {"ours"}
+    # ABBA from the first reading (t=1), 7.5 s windows: ours 1-8, other 9-15 and 16-23, ours 24-30
+    assert who[:8] == ["ours"] * 8 and set(who[8:23]) == {"other"} and set(who[23:30]) == {"ours"}
+    assert set(who[31:]) == {"ours"}
     assert ours.observed == 15                  # the planner kept watching while the other played
 
 
