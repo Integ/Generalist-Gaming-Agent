@@ -35,16 +35,20 @@ if not RERUN:
     import jam_inproc
     jam_root = next(Path('/kaggle/input').rglob('games_extra.json')).parents[2]
     official = harness / 'games.json'
-    baseline_agent = StartStepAgent()
-    jam_inproc.run(lambda: baseline_agent, jam_root, WORKING_DIR / 'jam' / 'baseline',
-                   minutes={minutes}, official_games_json=official)
     os.environ.update(GGA_MODEL_URL=FLASH_URL, GGA_MODEL_NAME=SERVED_MODEL_NAME)
     spec = importlib.util.spec_from_file_location('ouragent', '/kaggle/working/ours/agent.py')
     ours = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ours)
-    our_agent = ours.Agent()
-    jam_inproc.run(lambda: our_agent, jam_root, WORKING_DIR / 'jam' / 'ours',
-                   minutes={minutes}, official_games_json=official)
+    from ggagent.switcher import Switcher
+    variants = {
+        'baseline': lambda: StartStepAgent(),
+        'ours': lambda: ours.Agent(),
+        'switch': lambda: Switcher(ours.Agent(), StartStepAgent(), 'baseline'),
+    }
+    for name in {variants}:
+        agent = variants[name]()
+        jam_inproc.run(lambda: agent, jam_root, WORKING_DIR / 'jam' / name,
+                       minutes={minutes}, official_games_json=official)
 """
 
 
@@ -58,10 +62,13 @@ ours = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ours)
 
 
+from ggagent.switcher import Switcher
+
+
 class Agent(Dispatch):
-    \"\"\"Sample games -> scripted solver; every other game -> our agent.\"\"\"
+    \"\"\"Sample games -> scripted solver; every other game -> {fallback_doc}.\"\"\"
     def __init__(self):
-        super().__init__(fallback=ours.Agent())
+        super().__init__(fallback={fallback})
 """
 
 
@@ -81,6 +88,10 @@ def main() -> int:
     ap.add_argument("--minutes", type=float, default=2.0)
     ap.add_argument("--hybrid", action="store_true",
                     help="no jam run: serve the sample solvers + our agent (a submission notebook)")
+    ap.add_argument("--variants", default="baseline,ours",
+                    help="jam runs, in order: any of baseline, ours, switch")
+    ap.add_argument("--switch", action="store_true",
+                    help="with --hybrid: other games are played by Switcher(ours, baseline)")
     ap.add_argument("--push", action="store_true")
     a = ap.parse_args()
     src = Path(a.baseline)
@@ -96,7 +107,13 @@ def main() -> int:
     for f in sorted((ROOT / "agent" / "ggagent").glob("*.py")):
         added.append(writefile(f"/kaggle/working/ours/ggagent/{f.name}", f.read_text()))
     added.append(writefile("/kaggle/working/ours/agent.py", (ROOT / "agent" / "agent.py").read_text()))
-    added.append(cell(HYBRID) if a.hybrid else cell(RUN.replace("{minutes}", f"{a.minutes:g}")))
+    if a.hybrid:
+        fb = "Switcher(ours.Agent(), StartStepAgent(), 'baseline')" if a.switch else "ours.Agent()"
+        doc = "our agent or the baseline's, whichever earns more score" if a.switch else "our agent"
+        added.append(cell(HYBRID.replace("{fallback}", fb).replace("{fallback_doc}", doc)))
+    else:
+        variants = [v for v in a.variants.split(",") if v]
+        added.append(cell(RUN.replace("{minutes}", f"{a.minutes:g}").replace("{variants}", repr(variants))))
     nb["cells"] = cells[:-1] + added + [serve]
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob("*.ipynb"):
