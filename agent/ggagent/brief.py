@@ -26,6 +26,7 @@ class Brief:
     move_keys: list[str] = field(default_factory=list)    # arrows and/or WASD
     action_keys: list[str] = field(default_factory=list)  # Space, letters the brief names, ...
     start_keys: list[str] = field(default_factory=list)   # keys the brief says start or restart the game
+    start_only_keys: list[str] = field(default_factory=list)  # start keys the brief gives no other job
     uses_pointer: bool = False                             # click / mouse / drag / aim
     uses_hold_fire: bool = False                           # "hold the mouse button" style controls
     taps: bool = False                                     # one step per key press (grid / turn-based)
@@ -95,6 +96,14 @@ def parse(info: dict) -> Brief:
         if key and key not in b.start_keys:
             b.start_keys.append(key)
     b.start_words = [w for w in _START_WORDS if w in text]
+    # A start key that also does something in play ("Press Space to start ... Space drops a bomb")
+    # is a play key too: only keys every mention of which is about starting stay out of play.
+    clauses = [c for c in re.split(r"(?<=[.;])\s+|\s*;\s*", ctrl) if c.strip()]
+    for k in b.start_keys:
+        named = [c for c in clauses if k in _sentence_keys(c) or (k == "Space" and re.search(r"\bany key\b", c, re.I))]
+        if all(re.search(r"\b(start|begin|restart|again|retry|continue|title|play)\b",
+                         re.sub(r"\([^)]*\)", "", c), re.I) for c in named):
+            b.start_only_keys.append(k)
 
     for sentence in re.split(r"(?<=[.;])\s+", ctrl):
         low = sentence.lower()

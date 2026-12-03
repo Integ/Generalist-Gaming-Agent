@@ -43,6 +43,7 @@ if not RERUN:
     variants = {
         'baseline': lambda: StartStepAgent(),
         'ours': lambda: ours.Agent(),
+        'ours2': lambda: ours.Agent(),   # a second run of ours, to average out run-to-run noise
         'switch': lambda: Switcher(ours.Agent(), StartStepAgent(), 'baseline'),
     }
     for name in {variants}:
@@ -89,7 +90,7 @@ def main() -> int:
     ap.add_argument("--hybrid", action="store_true",
                     help="no jam run: serve the sample solvers + our agent (a submission notebook)")
     ap.add_argument("--variants", default="baseline,ours",
-                    help="jam runs, in order: any of baseline, ours, switch")
+                    help="jam runs, in order: any of baseline, ours, ours2, switch")
     ap.add_argument("--switch", action="store_true",
                     help="with --hybrid: other games are played by Switcher(ours, baseline)")
     ap.add_argument("--push", action="store_true")
