@@ -40,7 +40,16 @@ class Agent:
         return obs.elapsed_s < self.last_elapsed - 1.0 or (
             obs.elapsed_s == self.last_elapsed and not obs.last_action)
 
-    def step(self, obs: Observation, tools: list[ToolSpec]) -> Action:
+    def observe_only(self, obs: Observation) -> None:
+        """Keep game tracking and the planner (its score readings) going while another policy plays."""
+        self._track(obs)
+        if self.planner:
+            try:
+                self.planner.observe(obs.elapsed_s, vision.decode(obs.image), obs.info or {})
+            except Exception as exc:
+                print(f"observe error: {exc!r}", flush=True)
+
+    def _track(self, obs: Observation) -> None:
         if self.new_game(obs):
             self.games += 1
             self.policy.reset(obs.info or {})
@@ -48,6 +57,9 @@ class Agent:
                 self.planner.new_game()
             print(f"game {self.games}: {(obs.info or {}).get('game_id', '?')}", flush=True)
         self.last_elapsed = obs.elapsed_s
+
+    def step(self, obs: Observation, tools: list[ToolSpec]) -> Action:
+        self._track(obs)
         try:
             plan = None
             if self.planner:

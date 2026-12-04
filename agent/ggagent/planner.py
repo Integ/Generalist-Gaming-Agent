@@ -40,6 +40,7 @@ Reply with ONE JSON object and nothing else:
  "aim": [x, y] or null,        // where the mouse should point (an enemy, a target); null if irrelevant
  "avoid": [x, y] or null,      // the most dangerous thing on screen, to move away from
  "goal": "...",                // one short sentence: what to do next
+ "score": number or null,       // the player's score/points/distance shown on screen now; null if none is shown
  "notes": "..."}               // one short sentence: what you learned about the rules
 
 Rules for "screen":
@@ -62,6 +63,7 @@ class Plan:
     avoid: tuple[int, int] | None = None
     goal: str = ""
     notes: str = ""
+    score: float | None = None             # the score the model read off the screen
     latency_s: float = 0.0
 
     def fresh(self, now_s: float) -> bool:
@@ -102,7 +104,21 @@ def parse_plan(text: str, made_at_s: float, w: int, h: int) -> Plan | None:
                 move_keys=_keys(d.get("move_keys")), action_keys=_keys(d.get("action_keys")),
                 hold_fire=bool(d.get("hold_fire")), aim=_point(d.get("aim"), w, h),
                 avoid=_point(d.get("avoid"), w, h),
-                goal=str(d.get("goal") or "")[:200], notes=str(d.get("notes") or "")[:200])
+                goal=str(d.get("goal") or "")[:200], notes=str(d.get("notes") or "")[:200],
+                score=_number(d.get("score")))
+
+
+def _number(v) -> float | None:
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, str):
+        m = re.search(r"-?\d[\d,]*\.?\d*", v)
+        v = m.group(0).replace(",", "") if m else None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if abs(x) < 1e12 else None
 
 
 class Planner:
@@ -113,6 +129,7 @@ class Planner:
         self._plan: Plan | None = None
         self._game = 0
         self._notes: list[str] = []
+        self.scores: list[tuple[float, float]] = []   # (game time, score read off the screen), this game
         self._last_thumb = None
         self._wake = threading.Event()
         self.requests = self.failures = 0
@@ -123,6 +140,7 @@ class Planner:
         with self._lock:
             self._game += 1
             self._frame, self._plan, self._notes = None, None, []
+            self.scores = []
             self._last_thumb = None
 
     def observe(self, t: float, img: Image.Image, info: dict) -> None:
@@ -178,8 +196,10 @@ class Planner:
                     self._plan = plan
                     if plan.notes:
                         self._notes.append(plan.notes)
+                    if plan.score is not None:
+                        self.scores.append((t, plan.score))
                     print(f"plan t={t:.1f} lat={latency:.1f} {plan.screen} click={plan.click} move={plan.move_keys} "
-                          f"act={plan.action_keys} fire={plan.hold_fire} aim={plan.aim} | {plan.goal[:100]}",
+                          f"act={plan.action_keys} fire={plan.hold_fire} aim={plan.aim} score={plan.score} | {plan.goal[:100]}",
                           flush=True)
             if plan is None:
                 self.failures += 1

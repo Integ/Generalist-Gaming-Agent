@@ -31,6 +31,7 @@ MENU_BACK_S = 1.0        # on the title this long during play: the menu came bac
 STUCK_S = 6.0            # no change at all this long during play: try one opener
 STILL = 0.0015           # mean thumbnail change below this counts as "nothing moved"
 PLAY_PROGRAM_MS = 1000
+TAP_DOWN_MS = 100         # a tapped key or click is down this long, then up as long (5 taps a second)
 START_GIVEUP_S = 12.0    # still "on the title" after this long of openers: trust the title test no more
 PLAN_CLICK_GAP_S = 1.5
 PLAN_KEYS_P = 0.65        # share of play programs that follow the planner's keys; the rest explore
@@ -155,19 +156,21 @@ class HeuristicAgent:
         elif move_keys:
             keys.append(rng.choice(move_keys))
         extra = (p.action_keys if p and p.action_keys else None) or [
-            k for k in b.action_keys if k not in b.start_keys and k not in ("Escape", "Tab")]
-        if extra and rng.random() < 0.5:
-            keys.append(rng.choice(extra))
-        if not keys and not b.uses_pointer:
+            k for k in b.action_keys if k not in b.start_only_keys and k not in ("Escape", "Tab")]
+        tap = rng.choice(extra) if extra and rng.random() < 0.5 else None
+        if not keys and not tap and not b.uses_pointer:
             keys = [rng.choice(brief_mod.ARROWS + ["Space"])]
 
         keys += [k for k in b.hold_keys if k not in keys]   # throttle and the like: always down
-        if b.hold_release and not keys:   # hold the button for a random time, then let go
+        if b.hold_release and not keys and not tap:   # hold the button for a random time, then let go
             x, y = aim or (w // 2, h // 2)
             hold = rng.choice((250, 400, 600, 800, 1000, 1300))
             return Action("sequence", {"steps": [{"keys": [], "duration_ms": hold, "x": x, "y": y, "buttons": ["left"]},
                                                  {"keys": [], "duration_ms": 900, "x": x, "y": y}]},
                           meta={"phase": "play", "hold_ms": hold})
+        if tap and b.taps:
+            keys.append(tap)
+            tap = None
         if b.taps and keys:   # one grid step per press: a burst of taps, not a long hold
             steps = []
             for _ in range(PLAY_PROGRAM_MS // 250):
@@ -180,9 +183,19 @@ class HeuristicAgent:
             step.update(x=x, y=y)
             if b.uses_hold_fire or (p and p.hold_fire):
                 step["buttons"] = ["left"]
-            elif not keys:
-                return Action("click", {"x": x, "y": y}, meta={"phase": "play"})
+            elif not keys and not tap:   # pointer only: a few clicks there, not one a second
+                n = rng.choice((1, 2, 3))
+                gap = PLAY_PROGRAM_MS // n - TAP_DOWN_MS
+                steps = [{"keys": [], "duration_ms": d, "x": x, "y": y, **({"buttons": ["left"]} if i % 2 == 0 else {})}
+                         for k in range(n) for i, d in enumerate((TAP_DOWN_MS, gap))]
+                return Action("sequence", {"steps": steps}, meta={"phase": "play", "clicks": n})
         meta = {"phase": "play", "keys": keys}
         if p is not None:
             meta["plan"] = p.goal[:80]
+        if tap:   # an action key (fire, jump, bomb) is tapped: a held key sends one press
+            meta["tap"] = tap
+            n = PLAY_PROGRAM_MS // (2 * TAP_DOWN_MS)
+            steps = [{**step, "keys": keys + ([tap] if i % 2 == 0 else []), "duration_ms": TAP_DOWN_MS}
+                     for i in range(2 * n)]
+            return Action("sequence", {"steps": steps}, meta=meta)
         return Action("sequence", {"steps": [step]}, meta=meta)
