@@ -40,16 +40,17 @@ if not RERUN:
     ours = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ours)
     from ggagent.switcher import Switcher
+    from ggagent.router import Router
     variants = {
+        'route': lambda: Router(ours.Agent(), StartStepAgent()),
         'baseline': lambda: StartStepAgent(),
         'ours': lambda: ours.Agent(),
-        'ours2': lambda: ours.Agent(),   # a second run of ours, to average out run-to-run noise
         'switch': lambda: Switcher(ours.Agent(), StartStepAgent(), 'baseline'),
     }
     for name in {variants}:
-        agent = variants[name]()
+        agent = variants[name.rstrip('0123456789')]()   # ours2, baseline2: repeat runs
         jam_inproc.run(lambda: agent, jam_root, WORKING_DIR / 'jam' / name,
-                       minutes={minutes}, official_games_json=official)
+                       minutes={minutes}, games={games}, official_games_json=official)
 """
 
 
@@ -64,6 +65,7 @@ _spec.loader.exec_module(ours)
 
 
 from ggagent.switcher import Switcher
+from ggagent.router import Router
 
 
 class Agent(Dispatch):
@@ -90,9 +92,12 @@ def main() -> int:
     ap.add_argument("--hybrid", action="store_true",
                     help="no jam run: serve the sample solvers + our agent (a submission notebook)")
     ap.add_argument("--variants", default="baseline,ours",
-                    help="jam runs, in order: any of baseline, ours, ours2, switch")
+                    help="jam runs, in order: any of baseline, ours, switch, route; a digit suffix repeats one (ours2)")
+    ap.add_argument("--games", help="comma list of jam games (default: all non-trivial scored)")
     ap.add_argument("--switch", action="store_true",
                     help="with --hybrid: other games are played by Switcher(ours, baseline)")
+    ap.add_argument("--route", action="store_true",
+                    help="with --hybrid: other games go by brief to ours (real-time action) or the base notebook's agent")
     ap.add_argument("--push", action="store_true")
     a = ap.parse_args()
     src = Path(a.baseline)
@@ -111,10 +116,14 @@ def main() -> int:
     if a.hybrid:
         fb = "Switcher(ours.Agent(), StartStepAgent(), 'baseline')" if a.switch else "ours.Agent()"
         doc = "our agent or the baseline's, whichever earns more score" if a.switch else "our agent"
+        if a.route:
+            fb = "Router(ours.Agent(), StartStepAgent())"
+            doc = "our agent for real-time action games, the base notebook's agent otherwise"
         added.append(cell(HYBRID.replace("{fallback}", fb).replace("{fallback_doc}", doc)))
     else:
         variants = [v for v in a.variants.split(",") if v]
-        added.append(cell(RUN.replace("{minutes}", f"{a.minutes:g}").replace("{variants}", repr(variants))))
+        added.append(cell(RUN.replace("{minutes}", f"{a.minutes:g}").replace("{variants}", repr(variants))
+                          .replace("{games}", repr(a.games.split(",")) if a.games else "None")))
     nb["cells"] = cells[:-1] + added + [serve]
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob("*.ipynb"):
